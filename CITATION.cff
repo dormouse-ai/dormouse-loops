@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this work, cite it as below."
+title: "dormouse-loops: depth sharing in looped blocks"
+type: software
+authors:
+  - family-names: Dernovski
+    given-names: Arseniy
+repository-code: "https://github.com/dormouse-ai/dormouse-loops"
+url: "https://github.com/dormouse-ai/dormouse-loops"
+license: Apache-2.0
+version: 0.1.0
+date-released: 2026-12-05
+abstract: >-
+  Pass curves for residual and skip-free looped blocks, with a retraction of an
+  earlier contraction claim: finite differences under-sampled the operator norm,
+  and power iteration gives 2.770 for the block map and 1.194 with the gate.
+keywords:
+  - depth sharing
+  - looped transformers
+  - operator norm
+  - retraction

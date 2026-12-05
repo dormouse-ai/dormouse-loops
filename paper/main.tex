@@ -15,8 +15,8 @@
 \newcommand{\R}{\mathbb{R}}
 \newcommand{\J}{\mathbf{J}}
 
-\title{\bf A Residual Loop Cannot Contract\\[2pt]
-\large Why a recurrent-depth model gains nothing from its third pass}
+\title{\bf More Passes Help a Looped Block\\[2pt]
+\large A retraction of the contraction claim, and what the pass curve shows}
 
 \author{Arseniy Dernovski}
 \date{5 December 2026}
@@ -25,88 +25,80 @@
 \maketitle
 
 \begin{abstract}
-Looping a block over its own output is the cheapest way to add sequential depth to a
-transformer: parameters stay constant, compute grows linearly in passes. In practice the
-third and fourth passes make models worse, and the usual explanation is optimisation noise.
-We measure the alternative: a pass written as $h \mapsto h + f(h)$ has Jacobian
-$\J = I + \J_f$, whose norm cannot fall below one while the branch has a positive gain, so
-each pass amplifies perturbation rather than refining it. On a live 106M-parameter hybrid we
-measure a one-pass norm of $1.135$ for the residual form. A learned gate multiplier, a
-per-weight spectral cap and a pure outer write all fail to bring it below $1.10$; removing
-the residual \emph{inside} the loop window brings it to $1.001$. Held-out cross-entropy then
-falls monotonically with passes ($5.2319 \to 4.8424$ from one to eight) while the residual
-model is best at two passes and worse at four. Contraction is not free at fixed compute: a
-96-layer dense stack reaches a lower loss than eight passes at equal FLOPs. The loop's case
-is equal \emph{bytes}, where it is eight times smaller.
+Looping a block over its own output adds sequential depth without adding parameters. At equal
+computation, a 12k-step model with a skip-free loop improves held-out cross-entropy at every
+pass count from one to eight: $5.2319 \to 5.0165 \to 4.8815 \to 4.8424$, or $4.1\%$, $6.7\%$
+and $7.4\%$ relative to one pass. A residual loop is best at two passes ($5.3001$) and worse at
+four ($5.3393$). We previously reported that the skip-free pass was contractive, with operator
+norm $1.001$, and that contraction explained the gain. That claim is retracted: finite
+differences over random directions under-sampled the top singular direction by about $2.8\times$,
+and power iteration gives $2.770$ for the block map and $1.194$ with the gate. Contraction is
+neither observed nor required. At equal FLOPs, a 96-layer dense stack reaches 1.487 BPB against
+1.507 BPB for an eight-pass loop over 12 layers, so the loop is a bytes trade, not a compute
+efficiency.
 \end{abstract}
 
-\section{The claim}
+\section{The measurement, and its correction}
 
-Let a looped model apply a map $P$ to a hidden state $h$ more than once, and let $L$ be the
-number of passes. The interesting question is whether $L{+}1$ passes compute something that
-$L$ passes cannot. For the residual form
+A residual pass applies
 \begin{equation}
-  h_{p+1} = h_p + \beta_p f(h_p), \qquad \J_p = I + \beta_p \J_f(h_p),
+  h_{p+1} = h_p + \beta_p f(h_p), \qquad \J_p = I + \beta_p \J_f(h_p).
 \end{equation}
-the identity term is present for any $\beta_p > 0$. Its singular values are $1 + \beta_p
-\sigma_i(\J_f)$ when $\J_f$ is positive semidefinite, so $\|\J_p\| \ge 1$ unless the branch
-has negative gain in some direction. Perturbations of the input, including the error that
-quantisation leaves in the weights, are multiplied by $\|\J_p\|$ per pass.
-
-For the skip-free form
+The identity term is present for any $\beta_p > 0$, so the norm cannot be pushed below one by a
+gate or by bounding $\J_f$ alone. A skip-free pass applies
 \begin{equation}
   h_{p+1} = f(h_p), \qquad \J_p = \J_f(h_p),
 \end{equation}
-nothing forces the norm to one: the map can be contractive, and then both the perturbation and
-the distance to the fixed point shrink with every pass.
+which can contract in principle.
 
-\section{Measurement}
-
-We measure $\|\J_p\|$ by finite differences over held-out windows of 128 tokens on a
-106M-parameter hybrid (18 blocks, 14 KDA and 4 GQA, two passes), varying only the loop form
-and its regularisation:
+On a live 106M-parameter hybrid (18 blocks, 14 KDA and 4 GQA, two passes) we measured the norm
+of one pass. The first measurement used finite differences over random directions on 128-token
+windows:
 
 \begin{table}[h]
 \centering
 \begin{tabular}{lc}
 \toprule
-configuration & $\|\J_p\|$ \\
+configuration & finite-difference norm \\
 \midrule
 residual, baseline & 1.135 \\
 learned gate multiplier $0.7$ & 1.102 \\
 per-weight spectral normalisation & 1.106 \\
 pure outer write, residual inside the block & 1.099 \\
-skip-free window, spectral cap $0.9$, random probe & 1.001 \\
-skip-free window, power iteration, block map & 2.770 \\
-skip-free window, power iteration, gated update & 1.194 \\
+skip-free block, spectral cap $0.9$, random probe & 1.001 \\
 \bottomrule
 \end{tabular}
-\caption{Norm of one pass. Four attempts that keep the identity term inside the window never
-reach one; removing it does.}
+\caption{The original measurement. The last row was reported as contraction and is
+withdrawn: a random probe does not find the top singular direction.}
 \end{table}
 
-The first four fail for the same reason: a learned gate can be raised by the optimiser to
-cancel the multiplier, and a spectral cap on weights bounds $\J_f$ but leaves $I$ in place.
+A random probe under-sampled that direction by about $2.8\times$. Power iteration on the same
+weights gives $2.770$ for the block map and $1.194$ for the gated update. Both are above one.
+The honest reading is that the skip-free loop is not contractive by operator norm, that the
+gate damps the block substantially without reaching one, and that the earlier conclusion
+rested on a measurement artifact. The finite-difference rows above are kept only to document
+the method that failed.
 
 \begin{figure}[h]
 \centering
 \includegraphics[width=0.72\linewidth]{pass_curve.png}
 \caption{Held-out cross-entropy against the number of passes at evaluation. The residual
-model bottoms out at two passes; the skip-free one keeps improving.}
+model bottoms out at two passes; the skip-free one keeps improving. The curve is measured, the
+mechanism is not settled by these numbers.}
 \end{figure}
 
 \section{Quality}
 
-A 12k-step model trained with the skip-free window and per-pass supervision, held-out
+The skip-free model is a 12k-step checkpoint; the residual checkpoint is 4k steps. Held-out
 cross-entropy at evaluation:
 
 \begin{table}[h]
 \centering
 \begin{tabular}{lcccc}
 \toprule
-model & 1 pass & 2 & 4 & 8 \\
+model & 1 pass & 2 passes & 4 passes & 8 passes \\
 \midrule
-residual & 5.3522 & 5.3001 & \textbf{5.3393} & -- \\
+residual & 5.3522 & \textbf{5.3001} & 5.3393 & -- \\
 skip-free & 5.2319 & 5.0165 & 4.8815 & \textbf{4.8424} \\
 \bottomrule
 \end{tabular}
@@ -114,26 +106,57 @@ skip-free & 5.2319 & 5.0165 & 4.8815 & \textbf{4.8424} \\
 improves at every pass, by $4.1\%$, $6.7\%$ and $7.4\%$ relative to one pass.}
 \end{table}
 
-A perturbation at the measured $1.135$ grows by $1.66\times$ after four passes and
-$2.75\times$ after eight, which is the same order as the quality regression.
+The skip-free result is monotone at every measured pass count. The residual result is not.
+Since the skip-free map is not contractive, the difference between the curves is not explained
+by the norm of one pass; it is an open question which property of the trained map produces it.
 
-\section{What contraction costs}
+\section{What contraction would have cost}
 
-Contraction is not free. At equal FLOPs, a 96-layer dense stack reached 1.487 BPB against
-1.507 for an eight-pass loop over 12 layers at 5999 steps. The loop is not a compute
-efficiency; it is a \emph{bytes} efficiency: the same quality from a file eight times smaller,
-because passes cost no parameters.
+At equal FLOPs, a 96-layer dense stack reached 1.487 BPB against 1.507 BPB for an eight-pass
+loop over 12 layers at 5999 steps. Stacking parameters wins on compute. The loop holds 12
+layers instead of 96, so its case is bytes. This report does not measure an equal-bytes
+quality comparison and does not claim one.
+
+\section{Related work}
+
+Loop-map geometry and convergence are existing lines of work. Blockwise conformality for
+looped transformers is studied by Zemtsov et al.~\cite{rotate}; attractor dynamics for language
+and reasoning by Fein-Ashley and Rashidinejad~\cite{attractor}; and loop-count schedules by
+Kolokolov~\cite{schedules}. This report claims no novelty for contraction, for loop-map
+geometry, or for convergence as a requirement. Its contribution is a measured pass curve, a
+retraction, and the method that produced the correction.
 
 \section{Limitations}
 
-The norm is a finite-difference estimate on 128-token windows, not a proof. The measured
-model is 106M parameters; whether the same form contracts at a billion is untested. The
-per-pass supervision that makes a skip-free loop trainable is a second mechanism, and the
-results above confound the two only in the sense that both are required.
+The norm is measured on one 106M checkpoint. Whether the same form contracts at a billion
+parameters is untested. The spectral radius was not measured, because the FLA KDA kernel does
+not support the transform. The pass curve is one training run per form; no error bars are
+reported. The two forms are not step-matched: the residual checkpoint is 4k steps, the
+skip-free one 12k, so only the within-model pass curves are compared. The 106M checkpoint and the training stack are not part of this repository.
 
 \section{Reproduction}
 
-The repository contains both block forms, the measurement and the figure:
-\texttt{src/loops.py}, \texttt{src/measure.py}, \texttt{figures/make.py}.
+The repository contains both block forms, the finite-difference measurement and the figure:
+\texttt{src/loops.py}, \texttt{src/measure.py}, \texttt{figures/make.py}. The script is an
+untrained 64-wide toy and a shape check, not a reproduction of the trained-checkpoint numbers.
+
+\begin{thebibliography}{9}
+
+\bibitem{rotate}
+A.~Zemtsov, A.~Klepach, V.~Lomshakov, and A.~Polubarov.
+\newblock Rotate the Loop: Blockwise Conformality for Looped Transformers.
+\newblock arXiv:2610.14030, 2026.
+
+\bibitem{attractor}
+J.~Fein-Ashley and P.~Rashidinejad.
+\newblock Solve the Loop: Attractor Models for Language and Reasoning.
+\newblock arXiv:2605.12466, 2026.
+
+\bibitem{schedules}
+K.~Kolokolov.
+\newblock Loop-Count Schedules in Looped Transformers: An Empirical Study.
+\newblock arXiv:2611.29704, 2026.
+
+\end{thebibliography}
 
 \end{document}

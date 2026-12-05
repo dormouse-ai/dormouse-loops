@@ -1,8 +1,9 @@
 """Two loop forms, one measurement: does an extra pass buy anything?
 
 A residual pass is `h + f(h)`, whose Jacobian is `I + J_f`: its norm cannot fall below one
-while the branch has a positive gain, so extra passes amplify instead of refining. A
-skip-free pass is `f(h)`, whose Jacobian is the branch's own and can be kept below one.
+while the branch has a positive gain. A skip-free pass is `f(h)`, whose Jacobian is the
+branch's own and can contract in principle. On the trained checkpoint it does not; the
+finite difference here is a toy check and under-samples the top singular direction.
 
 This module trains a tiny model on a task where depth pays (an iterated permutation) and
 reports held-out loss against the number of passes for both forms.

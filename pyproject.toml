@@ -1,7 +1,7 @@
 [project]
 name = "dormouse-loops"
 version = "0.1.0"
-description = "Contractive loops: why a residual loop cannot gain from more passes"
+description = "Depth sharing: pass curves for residual and skip-free loops"
 requires-python = ">=3.12"
 dependencies = ["torch>=2.5"]
 

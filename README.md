@@ -1,81 +1,97 @@
 # dormouse-loops
 
-A residual loop cannot contract. A skip-free loop can. That difference decides whether an
-extra pass buys anything.
+More passes at evaluation improve held-out loss at fixed training computation. The loop is
+**not** contractive. An earlier version of this repository claimed a skip-free loop had operator norm
+1.001 and that contraction explained the gain. That claim is retracted; the pass curve is what
+survives.
+
+Paper: [`paper/main.pdf`](paper/main.pdf).
 
 ![pass curve](figures/pass_curve.png)
 
-## The measurement
+## Result
 
-A pass written as `h + f(h)` has Jacobian `J = I + J_f`. The identity term keeps its norm at
-or above one as soon as the branch has a positive gain, so every extra pass **amplifies**
-perturbation instead of refining it. A pass written as `f(h)` has `J = J_f`, which can be
-kept below one.
+A 12k-step skip-free model and a 4k-step residual checkpoint, held-out cross-entropy at
+evaluation:
 
-We measured by finite differences over random directions, then re-measured with power
-iteration, and the first number was wrong: a random probe under-samples the top singular
-direction by 2.8x here, close to the 2.6x under-estimate reported independently for
-finite-difference Lipschitz probes. The corrected table is below, and the honest reading is
-that the loop is **not** contractive by operator norm: the gate damps the block from 2.77 to
-1.19, and stops short of one.
-
-Finite differences on real weights:
-
-| form | norm of one pass |
-|---|---|
-| residual write | **1.135** |
-| learned gate scaled by 0.7 | 1.102 |
-| per-weight spectral cap | 1.106 |
-| pure outer write | 1.099 |
-| skip-free window + cap 0.9 (random probe) | 1.001 |
-| skip-free window, power iteration, block map | **2.770** |
-| skip-free window, power iteration, gated update | **1.194** |
-
-At a pass norm of 1.135 a perturbation grows 1.135x per pass: 1.66x after four passes and
-2.75x after eight. The pass curve below is measured, but the mechanism behind it is now open:
-the loop improves with passes without contracting by operator norm, and the spectral radius
-has not been measured because the FLA KDA kernel does not support the transform.
-
-## The pass curve
-
-Held-out cross-entropy against the number of passes at evaluation:
-
-| model | 1 | 2 | 4 | 8 |
+| passes | 1 | 2 | 4 | 8 |
 |---|---|---|---|---|
-| residual loop | 5.3522 | 5.3001 | **5.3393** | — |
-| skip-free loop | 5.2319 | 5.0165 | 4.8815 | **4.8424** |
+| skip-free | 5.2319 | 5.0165 | 4.8815 | **4.8424** |
+| relative to 1 pass | - | -4.1% | -6.7% | -7.4% |
 
-The residual model is best at two passes and worse at four. The skip-free model improves at
-every pass, and the shape is `-4.1% / -6.7% / -7.4%` relative to one pass.
+The residual form, which writes `h + f(h)`, is best at two passes and worse at four:
 
-## Reproduce the measurement
+| passes | 1 | 2 | 4 |
+|---|---|---|---|
+| residual | 5.3522 | **5.3001** | 5.3393 |
+
+At equal FLOPs, stacking parameters wins. A 96-layer dense stack reaches 1.487 BPB against
+1.507 BPB for an eight-pass loop over 12 layers at 5999 steps. The loop's case is bytes, not
+compute: it reuses 12 layers eight times instead of holding 96. This repository does not
+report an equal-bytes quality win.
+
+## Retraction: the loop is not contractive
+
+A residual pass `h + f(h)` has Jacobian `I + J_f`, so the identity term is present for any
+positive gain. A skip-free pass `f(h)` has Jacobian `J_f` and can contract in principle. On the
+trained 106M model it does not.
+
+| measurement | norm of one pass |
+|---|---|
+| residual baseline, finite differences | 1.135 |
+| learned gate 0.7, finite differences | 1.102 |
+| per-weight spectral normalisation, finite differences | 1.106 |
+| pure outer write, finite differences | 1.099 |
+| skip-free, spectral cap 0.9, random probe, finite differences | ~~1.001~~ retracted |
+| skip-free block map, power iteration | **2.770** |
+| skip-free gated update, power iteration | **1.194** |
+
+Finite differences over random directions under-sampled the top singular direction by about
+2.8x here. The 1.001 row records the wrong method; it is not a measurement of the model. The
+gate lowers the norm from 2.770 to 1.194 but stops above one.
+
+## What this does not show
+
+- Contraction is neither necessary nor sufficient for an extra pass to help. The pass curve is
+  measured; its mechanism is open.
+- The spectral radius was not measured, because the FLA KDA kernel does not support the
+  transform.
+- One model size (106M), one training run. No error bars. The two forms are not step-matched:
+  the residual checkpoint is 4k steps, the skip-free one 12k. The within-model pass curve is
+  the comparison; the cross-form gap is not controlled.
+- The 106M checkpoint and the training stack are not in this repository. `src/` is an
+  untrained 64-wide toy, not the experiment.
+
+## Prior art
+
+Loop-map geometry and convergence are existing lines of work, not claims of this repository:
+
+- *Rotate the Loop: Blockwise Conformality for Looped Transformers*, Zemtsov et al.,
+  [arXiv:2610.14030](https://arxiv.org/abs/2610.14030).
+- *Solve the Loop: Attractor Models for Language and Reasoning*, Fein-Ashley and Rashidinejad,
+  [arXiv:2605.12466](https://arxiv.org/abs/2605.12466).
+- *Loop-Count Schedules in Looped Transformers: An Empirical Study*, Kolokolov,
+  [arXiv:2611.29704](https://arxiv.org/abs/2611.29704).
+
+No novelty is claimed for contraction, for loop-map geometry, or for convergence as a
+requirement.
+
+## Reproduce
 
 ```bash
 pip install torch
 cd src && python measure.py
 ```
 
-```
-residual  ||J|| = 1.012
-skip-free ||J|| = 0.206
-```
-
-A fresh model already shows the gap: the residual form sits at one, the skip-free form is
-deep inside the contraction region.
-
-## What this does not say
-
-- Depth is not free. At equal FLOPs a 96-layer dense stack beat eight passes (1.487 against
-  1.507 BPB). The loop wins at equal **bytes**.
-- Contraction alone does not make a model good; it makes extra passes non-harmful and
-  monotone.
-- The measured 1.001 is a finite-difference estimate on 128-token windows, not a proof.
+The script prints the finite-difference norm of an untrained 64-wide block in seconds on CPU.
+It is a shape check and does not reproduce the trained-checkpoint numbers above. Those came
+from a live 106M checkpoint; power iteration replaced finite differences after the retraction.
 
 ## Files
 
 | path | what |
 |---|---|
 | `src/loops.py` | both block forms, the loop, the Jacobian measurement |
-| `src/measure.py` | the two-line reproduction |
+| `src/measure.py` | the toy check |
 | `figures/make.py` | the curve in this README |
-| `research/REPORT.md` | the write-up |
+| `research/REPORT.md` | the write-up, including the retraction |
