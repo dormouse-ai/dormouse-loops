@@ -76,7 +76,9 @@ residual, baseline & 1.135 \\
 learned gate multiplier $0.7$ & 1.102 \\
 per-weight spectral normalisation & 1.106 \\
 pure outer write, residual inside the block & 1.099 \\
-\textbf{skip-free window, spectral cap $0.9$} & \textbf{1.001} \\
+skip-free window, spectral cap $0.9$, random probe & 1.001 \\
+skip-free window, power iteration, block map & 2.770 \\
+skip-free window, power iteration, gated update & 1.194 \\
 \bottomrule
 \end{tabular}
 \caption{Norm of one pass. Four attempts that keep the identity term inside the window never

@@ -12,6 +12,13 @@ or above one as soon as the branch has a positive gain, so every extra pass **am
 perturbation instead of refining it. A pass written as `f(h)` has `J = J_f`, which can be
 kept below one.
 
+We measured by finite differences over random directions, then re-measured with power
+iteration, and the first number was wrong: a random probe under-samples the top singular
+direction by 2.8x here, close to the 2.6x under-estimate reported independently for
+finite-difference Lipschitz probes. The corrected table is below, and the honest reading is
+that the loop is **not** contractive by operator norm: the gate damps the block from 2.77 to
+1.19, and stops short of one.
+
 Finite differences on real weights:
 
 | form | norm of one pass |
@@ -20,10 +27,14 @@ Finite differences on real weights:
 | learned gate scaled by 0.7 | 1.102 |
 | per-weight spectral cap | 1.106 |
 | pure outer write | 1.099 |
-| **skip-free window + cap 0.9** | **1.001** |
+| skip-free window + cap 0.9 (random probe) | 1.001 |
+| skip-free window, power iteration, block map | **2.770** |
+| skip-free window, power iteration, gated update | **1.194** |
 
 At a pass norm of 1.135 a perturbation grows 1.135x per pass: 1.66x after four passes and
-2.75x after eight. That is exactly what the pass curve shows.
+2.75x after eight. The pass curve below is measured, but the mechanism behind it is now open:
+the loop improves with passes without contracting by operator norm, and the spectral radius
+has not been measured because the FLA KDA kernel does not support the transform.
 
 ## The pass curve
 
