@@ -1,0 +1,137 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!45!black,citecolor=blue!45!black,urlcolor=blue!45!black]{hyperref}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\J}{\mathbf{J}}
+
+\title{\bf A Residual Loop Cannot Contract\\[2pt]
+\large Why a recurrent-depth model gains nothing from its third pass}
+
+\author{Arseniy Dernovski}
+\date{5 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Looping a block over its own output is the cheapest way to add sequential depth to a
+transformer: parameters stay constant, compute grows linearly in passes. In practice the
+third and fourth passes make models worse, and the usual explanation is optimisation noise.
+We measure the alternative: a pass written as $h \mapsto h + f(h)$ has Jacobian
+$\J = I + \J_f$, whose norm cannot fall below one while the branch has a positive gain, so
+each pass amplifies perturbation rather than refining it. On a live 106M-parameter hybrid we
+measure a one-pass norm of $1.135$ for the residual form. A learned gate multiplier, a
+per-weight spectral cap and a pure outer write all fail to bring it below $1.10$; removing
+the residual \emph{inside} the loop window brings it to $1.001$. Held-out cross-entropy then
+falls monotonically with passes ($5.2319 \to 4.8424$ from one to eight) while the residual
+model is best at two passes and worse at four. Contraction is not free at fixed compute: a
+96-layer dense stack reaches a lower loss than eight passes at equal FLOPs. The loop's case
+is equal \emph{bytes}, where it is eight times smaller.
+\end{abstract}
+
+\section{The claim}
+
+Let a looped model apply a map $P$ to a hidden state $h$ more than once, and let $L$ be the
+number of passes. The interesting question is whether $L{+}1$ passes compute something that
+$L$ passes cannot. For the residual form
+\begin{equation}
+  h_{p+1} = h_p + \beta_p f(h_p), \qquad \J_p = I + \beta_p \J_f(h_p),
+\end{equation}
+the identity term is present for any $\beta_p > 0$. Its singular values are $1 + \beta_p
+\sigma_i(\J_f)$ when $\J_f$ is positive semidefinite, so $\|\J_p\| \ge 1$ unless the branch
+has negative gain in some direction. Perturbations of the input, including the error that
+quantisation leaves in the weights, are multiplied by $\|\J_p\|$ per pass.
+
+For the skip-free form
+\begin{equation}
+  h_{p+1} = f(h_p), \qquad \J_p = \J_f(h_p),
+\end{equation}
+nothing forces the norm to one: the map can be contractive, and then both the perturbation and
+the distance to the fixed point shrink with every pass.
+
+\section{Measurement}
+
+We measure $\|\J_p\|$ by finite differences over held-out windows of 128 tokens on a
+106M-parameter hybrid (18 blocks, 14 KDA and 4 GQA, two passes), varying only the loop form
+and its regularisation:
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lc}
+\toprule
+configuration & $\|\J_p\|$ \\
+\midrule
+residual, baseline & 1.135 \\
+learned gate multiplier $0.7$ & 1.102 \\
+per-weight spectral normalisation & 1.106 \\
+pure outer write, residual inside the block & 1.099 \\
+\textbf{skip-free window, spectral cap $0.9$} & \textbf{1.001} \\
+\bottomrule
+\end{tabular}
+\caption{Norm of one pass. Four attempts that keep the identity term inside the window never
+reach one; removing it does.}
+\end{table}
+
+The first four fail for the same reason: a learned gate can be raised by the optimiser to
+cancel the multiplier, and a spectral cap on weights bounds $\J_f$ but leaves $I$ in place.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.72\linewidth]{pass_curve.png}
+\caption{Held-out cross-entropy against the number of passes at evaluation. The residual
+model bottoms out at two passes; the skip-free one keeps improving.}
+\end{figure}
+
+\section{Quality}
+
+A 12k-step model trained with the skip-free window and per-pass supervision, held-out
+cross-entropy at evaluation:
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+model & 1 pass & 2 & 4 & 8 \\
+\midrule
+residual & 5.3522 & 5.3001 & \textbf{5.3393} & -- \\
+skip-free & 5.2319 & 5.0165 & 4.8815 & \textbf{4.8424} \\
+\bottomrule
+\end{tabular}
+\caption{The residual model is best at two passes and regresses at four. The skip-free model
+improves at every pass, by $4.1\%$, $6.7\%$ and $7.4\%$ relative to one pass.}
+\end{table}
+
+A perturbation at the measured $1.135$ grows by $1.66\times$ after four passes and
+$2.75\times$ after eight, which is the same order as the quality regression.
+
+\section{What contraction costs}
+
+Contraction is not free. At equal FLOPs, a 96-layer dense stack reached 1.487 BPB against
+1.507 for an eight-pass loop over 12 layers at 5999 steps. The loop is not a compute
+efficiency; it is a \emph{bytes} efficiency: the same quality from a file eight times smaller,
+because passes cost no parameters.
+
+\section{Limitations}
+
+The norm is a finite-difference estimate on 128-token windows, not a proof. The measured
+model is 106M parameters; whether the same form contracts at a billion is untested. The
+per-pass supervision that makes a skip-free loop trainable is a second mechanism, and the
+results above confound the two only in the sense that both are required.
+
+\section{Reproduction}
+
+The repository contains both block forms, the measurement and the figure:
+\texttt{src/loops.py}, \texttt{src/measure.py}, \texttt{figures/make.py}.
+
+\end{document}
