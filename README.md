@@ -47,8 +47,8 @@ trained 106M model it does not.
 | skip-free gated update, power iteration | **1.194** |
 
 Finite differences over random directions under-sampled the top singular direction by about
-2.8x here. The 1.001 row records the wrong method; it is not a measurement of the model. The
-gate lowers the norm from 2.770 to 1.194 but stops above one.
+2.8x here. The 1.001 row records the wrong method; it is not a valid estimate of the
+operator norm. The gate lowers the norm from 2.770 to 1.194 but stops above one.
 
 ## What this does not show
 
