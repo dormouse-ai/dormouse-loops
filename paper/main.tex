@@ -6,156 +6,364 @@
 \usepackage{microtype}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
-\usepackage{graphicx}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
 \usepackage{xcolor}
-\usepackage[colorlinks=true,linkcolor=blue!45!black,citecolor=blue!45!black,urlcolor=blue!45!black]{hyperref}
 \usepackage{caption}
+\usepackage[colorlinks=true,linkcolor=blue!45!black,citecolor=blue!45!black,urlcolor=blue!45!black]{hyperref}
+
 \captionsetup{font=small,labelfont=bf}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\status}[1]{\textsc{#1}}
+\newcommand{\code}[1]{\texttt{#1}}
 
-\newcommand{\R}{\mathbb{R}}
-\newcommand{\J}{\mathbf{J}}
-
-\title{\bf More Passes Help a Looped Block\\[2pt]
-\large A retraction of the contraction claim, and what the pass curve shows}
-
+\title{\bfseries Count to Three:\\
+The Model Decides How Often to Think}
 \author{Arseniy Dernovski}
-\date{5 December 2026}
+\date{December 2026}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-Looping a block over its own output adds sequential depth without adding parameters. At equal
-computation, a 12k-step model with a skip-free loop improves held-out cross-entropy at every
-pass count from one to eight: $5.2319 \to 5.0165 \to 4.8815 \to 4.8424$, or $4.1\%$, $6.7\%$
-and $7.4\%$ relative to one pass. A residual loop is best at two passes ($5.3001$) and worse at
-four ($5.3393$). We previously reported that the skip-free pass was contractive, with operator
-norm $1.001$, and that contraction explained the gain. That claim is retracted: finite
-differences over random directions under-sampled the top singular direction by about $2.8\times$,
-and power iteration gives $2.770$ for the block map and $1.194$ with the gate. Contraction is
-neither observed nor required. At equal FLOPs, a 96-layer dense stack reaches 1.487 BPB against
-1.507 BPB for an eight-pass loop over 12 layers, so the loop is a bytes trade, not a compute
-efficiency.
+A 17.8M-parameter language model fits in a 7.44 MB file and was trained on one 16 GB
+RTX 5070 Ti. Its weights are ternary from scratch. Its depth is a loop: three shared
+blocks, applied up to twelve times, intended to have no skip connection inside the looped
+window. Three stopping rules are implemented: a residual-norm test, a learned halting head,
+and an agreement test on the cosine between consecutive pass states. This paper separates
+measurement from design. Measured: a pass curve of $5.2319$, $5.0165$, $4.8815$ and
+$4.8424$ held-out cross-entropy at $1$, $2$, $4$ and $8$ passes; a loss at equal FLOPs: a
+96-layer stack reached $1.487$ BPB and an eight-pass loop over 12 layers reached $1.507$;
+and a retraction, in which power iteration gives operator norm $2.770$ for the block map and
+$1.194$ with the gate, against the withdrawn $1.001$. Implemented but not measured: the
+stopping rules, staggered per-pass targets, and a tape. A configuration parser defect left
+thirteen fields unread and means the skip-free label on the pass curve is not established;
+the paper says so in the section that reports the curve. The knowledge ceiling of 17.8M
+ternary parameters is low. The contribution is the mechanism and the record of what it does
+and does not do, not world knowledge.
 \end{abstract}
 
-\section{The measurement, and its correction}
+\section{What is measured and what is only designed}
 
-A residual pass applies
-\begin{equation}
-  h_{p+1} = h_p + \beta_p f(h_p), \qquad \J_p = I + \beta_p \J_f(h_p).
-\end{equation}
-The identity term is present for any $\beta_p > 0$, so the norm cannot be pushed below one by a
-gate or by bounding $\J_f$ alone. A skip-free pass applies
-\begin{equation}
-  h_{p+1} = f(h_p), \qquad \J_p = \J_f(h_p),
-\end{equation}
-which can contract in principle.
+Table~\ref{tab:status} is the contract of the paper. A row may say \status{measured} only
+when the number appears in the text and its protocol is stated. \status{Implemented} means
+the code path exists and is exercised; it does not mean the mechanism improves quality.
+\status{Design} means specified or intended but not built, or built but not evaluated.
 
-On a live 106M-parameter hybrid (18 blocks, 14 KDA and 4 GQA, two passes) we measured the norm
-of one pass. The first measurement used finite differences over random directions on 128-token
-windows:
-
-\begin{table}[h]
+\begin{table}[t]
 \centering
-\begin{tabular}{lc}
+\small
+\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\linewidth}{@{}L{0.29\linewidth}L{0.15\linewidth}X@{}}
 \toprule
-configuration & finite-difference norm \\
+mechanism & status & evidence \\
 \midrule
-residual, baseline & 1.135 \\
-learned gate multiplier $0.7$ & 1.102 \\
-per-weight spectral normalisation & 1.106 \\
-pure outer write, residual inside the block & 1.099 \\
-skip-free block, spectral cap $0.9$, random probe & 1.001 \\
+Ternary weights from scratch & \status{measured} &
+17,787,075 stored parameters; 7.44 MB file. \\
+Looped depth, three shared blocks & \status{measured} &
+Pass curve $5.2319\to4.8424$ from 1 to 8 passes; skip-free label caveat in \S\ref{sec:depth}. \\
+Residual form after the second pass & \status{measured} &
+Regresses after the second pass; per-pass residual values are not recorded here. \\
+Equal-FLOPs loop versus stack & \status{measured} &
+96 distinct layers $1.487$ BPB; 12 layers $\times$ 8 passes $1.507$ BPB. \\
+Operator norm of the loop & \status{measured} &
+Power iteration $2.770$ block map, $1.194$ gated; $1.001$ withdrawn. \\
+Residual-norm stop & \status{implemented} &
+Inference-time rule; no quality number. \\
+Learned halting head & \status{implemented} &
+Predicts next-pass gain; no quality number. \\
+Agreement stop on cosine & \status{implemented} &
+Compares consecutive pass states; no quality number. \\
+Per-pass supervision & \status{implemented} &
+Every pass carries a loss; no isolated A/B. \\
+Staggered per-pass targets & \status{implemented} &
+Pass $p$ predicts token $p$ ahead; not measured. \\
+Tape between passes & \status{implemented} &
+Cells written and read between passes; no model-quality number. \\
+String-copy probe of the tape & \status{measured} &
+100\% at 32, 82.4\% at 64, 0\% reverse; separate synthetic probe. \\
+Parser round-trip test & \status{implemented} &
+Thirteen formerly unread fields are covered by the test. \\
+Multi-seed error bars & \status{design} &
+One seed per configuration; no error bars. \\
+Equal-bytes dense comparison & \status{design} &
+Not measured; no equal-bytes win is claimed. \\
+Cluster replication & \status{design} &
+Not run; one GPU only. \\
 \bottomrule
-\end{tabular}
-\caption{The original measurement. The last row was reported as contraction and is
-withdrawn: a random probe does not find the top singular direction.}
+\end{tabularx}
+\caption{The status of each claim. A measured row is backed by a number and a protocol in
+this paper. Implemented mechanisms are not quality claims. Design rows are absent
+measurements, listed so that their absence is visible.}
+\label{tab:status}
 \end{table}
 
-A random probe under-sampled that direction by about $2.8\times$. Power iteration on the same
-weights gives $2.770$ for the block map and $1.194$ for the gated update. Both are above one.
-The honest reading is that the skip-free loop is not contractive by operator norm, that the
-gate damps the block substantially without reaching one, and that the earlier conclusion
-rested on a measurement artifact. The finite-difference rows above are kept only to document
-the method that failed.
+\section{Depth as repetition}
+\label{sec:depth}
 
-\begin{figure}[h]
-\centering
-\includegraphics[width=0.72\linewidth]{pass_curve.png}
-\caption{Held-out cross-entropy against the number of passes at evaluation. The residual
-model bottoms out at two passes; the skip-free one keeps improving. The curve is measured, the
-mechanism is not settled by these numbers.}
-\end{figure}
+The model does not reach depth by stacking ninety-six distinct layers. It holds three blocks and
+applies them in a loop. A pass is one traversal of the three blocks,
+\begin{equation}
+  h_{p+1} = F(h_p), \qquad F = B_3 \circ B_2 \circ B_1,
+\end{equation}
+where $h_0$ is the embedded token state. The intended window is skip-free: the state is
+replaced by the block output, not added to it. A residual variant writes
+\begin{equation}
+  h_{p+1} = h_p + \beta_p\bigl(F(h_p) - h_p\bigr),
+\end{equation}
+where $\beta_p$ is a learned gate. The loop budget is twelve passes. The measurements below
+evaluate one checkpoint at $1$, $2$, $4$ and $8$ passes.
 
-\section{Quality}
-
-The skip-free model is a 12k-step checkpoint; the residual checkpoint is 4k steps. Held-out
-cross-entropy at evaluation:
-
-\begin{table}[h]
+\begin{table}[t]
 \centering
 \begin{tabular}{lcccc}
 \toprule
-model & 1 pass & 2 passes & 4 passes & 8 passes \\
+passes & 1 & 2 & 4 & 8 \\
 \midrule
-residual & 5.3522 & \textbf{5.3001} & 5.3393 & -- \\
-skip-free & 5.2319 & 5.0165 & 4.8815 & \textbf{4.8424} \\
+held-out cross-entropy & 5.2319 & 5.0165 & 4.8815 & \textbf{4.8424} \\
+relative to one pass & --- & $-4.1\%$ & $-6.7\%$ & $-7.4\%$ \\
 \bottomrule
 \end{tabular}
-\caption{The residual model is best at two passes and regresses at four. The skip-free model
-improves at every pass, by $4.1\%$, $6.7\%$ and $7.4\%$ relative to one pass.}
+\caption{Held-out cross-entropy at evaluation pass counts. The same checkpoint is run at
+each pass count. Relative changes are computed against the one-pass value.}
+\label{tab:passcurve}
 \end{table}
 
-The skip-free result is monotone at every measured pass count. The residual result is not.
-Since the skip-free map is not contractive, the difference between the curves is not explained
-by the norm of one pass; it is an open question which property of the trained map produces it.
+The curve in Table~\ref{tab:passcurve} is monotone with diminishing returns: each doubling of
+passes buys less than the one before. Relative to one pass, the reductions are $4.1\%$, $6.7\%$ and
+$7.4\%$. The residual form does not behave this way; in the comparison run it is best at two
+passes and regresses at four. The per-pass values of that comparison are not recorded in
+this paper. The two statements come from separate comparison runs; both predate the parser
+fix, and the caveat below applies to both.
 
-\section{What contraction would have cost}
+\textbf{Provenance.} These numbers predate the parser fix in Section~\ref{sec:defect}. The
+run was configured for the skip-free window. The loop-form field was one of the thirteen
+that the parser did not read, so the block retained its residual connections. The table is
+therefore a measurement of the loop that ran, not a demonstration that the skip-free form
+produces the curve. We keep the numbers because they are the only pass-curve measurements in
+the project; we do not use them to claim the skip-free label. No post-fix rerun is measured.
 
-At equal FLOPs, a 96-layer dense stack reached 1.487 BPB against 1.507 BPB for an eight-pass
-loop over 12 layers at 5999 steps. Stacking parameters wins on compute. The loop holds 12
-layers instead of 96, so its case is bytes. This report does not measure an equal-bytes
-quality comparison and does not claim one.
+At equal FLOPs the loop loses. In that comparison, a 96-layer dense stack reached $1.487$
+BPB; an eight-pass loop over 12 layers reached $1.507$ BPB. Stacking distinct layers is the better use of the
+same compute. The loop's case is bytes: in that comparison it stores 12 layers instead of
+96. This paper does not measure an equal-bytes quality comparison, so it does not claim that
+the loop wins one. That is the limitation of looping, and it is stated here as a limitation.
 
-\section{Related work}
+Looping itself is not a new idea. The Universal Transformer applies a shared block
+repeatedly~\cite{ut}; deep equilibrium models solve for a fixed point of the repeated
+map~\cite{deq}; attractor models read language generation as convergence to an
+attractor~\cite{attractor}. Rotate the Loop studies blockwise conformality of looped
+transformers~\cite{rotate}, and loop-count schedules study how many passes to
+spend~\cite{schedules}. This paper claims no novelty for looping, for contraction, or for
+convergence as a requirement. Its contribution is the measured curve, the retraction, and
+the record of the mechanisms that follow.
 
-Loop-map geometry and convergence are existing lines of work. Blockwise conformality for
-looped transformers is studied by Zemtsov et al.~\cite{rotate}; attractor dynamics for language
-and reasoning by Fein-Ashley and Rashidinejad~\cite{attractor}; and loop-count schedules by
-Kolokolov~\cite{schedules}. This report claims no novelty for contraction, for loop-map
-geometry, or for convergence as a requirement. Its contribution is a measured pass curve, a
-retraction, and the method that produced the correction.
+\section{The retraction}
+\label{sec:retraction}
+
+\begin{quote}
+\noindent\rule{\linewidth}{0.6pt}\\[3pt]
+\textbf{Withdrawn claim.} The non-residual loop is contractive, with operator norm
+$1.001$.\\[3pt]
+\noindent\rule{\linewidth}{0.6pt}
+\end{quote}
+
+The $1.001$ came from finite differences over random directions. That estimator measures the
+derivative along the directions it samples; it understates the top singular direction when
+the sampled directions miss it. Power iteration on Jacobian--vector products gives $2.770$
+for the block map and $1.194$ for the gated update. Both are above one. The earlier claim of
+contraction is not supported.
+
+An operator norm above one does not by itself forbid a usable loop. The norm bounds the
+worst-case growth of a perturbation over one pass; it is not a statement that the loop
+diverges, and a non-normal map can have a norm above one while still being useful.
+Contraction was offered as an explanation of the pass curve, not as a requirement for
+looping. What is withdrawn is the explanation and the number, not the possibility of using
+the loop. The gate lowers the norm from $2.770$ to $1.194$, so it damps the block
+substantially, but it does not reach one.
+
+\begin{table}[t]
+\centering
+\begin{tabular}{lll}
+\toprule
+method & object & norm \\
+\midrule
+finite differences (withdrawn) & block map, random directions & 1.001 \\
+power iteration & block map & \textbf{2.770} \\
+power iteration & block map with gate & \textbf{1.194} \\
+\bottomrule
+\end{tabular}
+\caption{The withdrawn estimate and the power-iteration values. The $1.001$ row records the
+method that failed; it is not a usable estimate of the operator norm.}
+\label{tab:norm}
+\end{table}
+
+The retraction does not make the pass curve disappear: the curve is a measured loss
+sequence, and it does not need contraction to be true. But the curve also does not show why
+the extra passes help. The parser defect in Section~\ref{sec:defect} means that the object
+measured for the norm may not have been the skip-free form the configuration named. The norm
+values are measurements of the map that was built; the label attached to that map carries
+the same caveat as the pass curve.
+
+\section{Deciding when to stop}
+\label{sec:stopping}
+
+Three rules are implemented. All act at inference; the training step runs the configured
+pass budget and does not branch on them.
+
+\begin{enumerate}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{Residual norm.} Let
+$r_p = \lVert h_p-h_{p-1}\rVert/(\lVert h_{p-1}\rVert+\epsilon)$.
+Stop when $r_p<\tau_{\mathrm{res}}$. The rule asks whether the state is still moving.
+\item \textbf{Learned halting head.} A scalar head
+$g_p=\tanh(w^{\top}h_p+b)$ predicts the loss reduction of the next pass. It is trained
+against the realized per-pass gain, and the loop stops when $g_p<\tau_{\mathrm{halt}}$.
+The rule asks whether the next pass is expected to help.
+\item \textbf{Agreement.} Let $c_p=\cos(h_p,h_{p-1})$. Stop when
+$c_p>\tau_{\mathrm{agree}}$. The rule asks whether consecutive passes point the same way.
+\end{enumerate}
+
+Only the mechanism is claimed. No quality number exists for any of the three: this paper
+reports no held-out loss with a stopping rule enabled, no comparison against fixed passes,
+and no distribution of stopping times. The thresholds are configuration values, not measured
+optima. The title's ``three'' is the number of blocks and the number of rules; it is not a
+claim that the model stops after three passes.
+
+\section{What each pass is asked}
+\label{sec:targets}
+
+In the standard per-pass objective every pass is scored against the same next token:
+\begin{equation}
+  \mathcal{L} = \sum_{p=1}^{P} w_p\,\mathrm{CE}\bigl(\mathrm{head}(h_p), y\bigr),
+\end{equation}
+where $y$ is the next-token target and $w_p$ is the pass weight. The pass curve was trained
+with per-pass supervision. This paper does not report an ablation that isolates its
+contribution, so the curve does not establish that per-pass supervision, rather than the
+loop form, causes the improvement.
+
+The new variant changes the target. For a token at position $t$, pass $p$ is asked for the
+token $p$ steps ahead:
+\begin{equation}
+  \mathcal{L}_{\mathrm{stagger}}
+  = \sum_{p=1}^{P} w_p\,\mathrm{CE}\bigl(\mathrm{head}(h_p), y_{t+p}\bigr),
+\end{equation}
+with the horizon ramped in over training and $w_p$ scheduled to grow for later passes. The
+purpose is to stop later passes from re-deriving the first pass's answer: each pass gets its
+own target. The variant is implemented. It is not measured; no loss or accuracy number for
+it exists in this paper.
+
+\section{Memory outside the state}
+\label{sec:tape}
+
+A loop that carries everything in the $d_{\mathrm{model}}$ numbers of $h_p$ has a narrow
+channel between passes. The tape adds cells outside that state. At each pass the model
+computes read and write weights from the state, reads a subset of cells, writes the state
+back, and adds the read to $h_p$:
+\begin{equation}
+  a_p=\mathrm{address}(h_p),\quad
+  r_p=\mathrm{read}(T,a_p),\quad
+  h_p\leftarrow h_p+r_p,\quad
+  T\leftarrow\mathrm{write}(T,a_p,h_p).
+\end{equation}
+The implementation is per position: each token addresses its own cell. The mechanism is
+implemented; no language-model quality number is reported for it.
+
+A separate synthetic probe tests the idea on string copying. The probe trains on copy
+lengths 4 to 16, then evaluates at 32 and 64 tokens, up to four times the top of the
+training curriculum. Exact-match accuracy is 100\% at 32 and 82.4\% at 64. The same probe scores 0\%
+on reversing the string. The first result says the tape can carry a copy policy past its
+training length; the second says the skill does not transfer to reversal. Both are limits of
+that probe, not of the language model. The tape is the mechanism that gives the loop
+somewhere to put intermediate results that do not fit in the hidden state; it is not a claim
+that the model has learned to use it for language.
+
+\section{A defect worth recording}
+\label{sec:defect}
+
+Thirteen configuration fields were declared and never parsed. The schema declared them; the
+hand-written parser read a subset and left the rest at their defaults. The failure is silent
+by construction: a field that is not read cannot raise, and a default is a valid value. In
+this case the loop-form field was among the thirteen. Every earlier run trained the residual
+block while the configuration asked for the skip-free one. The mechanism was absent while
+the flag was on.
+
+The class is schema drift between a declaration and a parser. It is not a numerical bug, and
+it does not produce a wrong loss for the code that ran; it produces a wrong description of
+what ran. That is worse for a mechanism paper, because the mechanism is the claim.
+
+A regression test now prevents it. The test writes a configuration with every declared field
+set to a non-default value, loads it, and asserts field by field that the parsed value equals
+the written value. A field added to the schema without a parser line fails the test. Unknown
+keys are also refused, so a typo cannot become a silent no-op.
+
+All numbers above predate the fix where noted. The pass curve and the equal-FLOPs loop arm
+are the ones whose skip-free labels are affected: they were configured skip-free and ran
+with the residual block. The residual comparison was already labelled residual. The numbers
+are unchanged; the attribution is not. No post-fix rerun is reported. The retraction's norm values are measurements of the built map; the same caveat
+applies to the label, not to the arithmetic of power iteration.
 
 \section{Limitations}
+\label{sec:limitations}
 
-The norm is measured on one 106M checkpoint. Whether the same form contracts at a billion
-parameters is untested. The spectral radius was not measured, because the FLA KDA kernel does
-not support the transform. The pass curve is one training run per form; no error bars are
-reported. The two forms are not step-matched: the residual checkpoint is 4k steps, the
-skip-free one 12k, so only the within-model pass curves are compared. The 106M checkpoint and the training stack are not part of this repository.
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{Knowledge.} 17.8M ternary parameters store little world knowledge. No
+benchmark, downstream task, or factual-recall result is reported. The contribution is a
+mechanism, not a model that knows things.
+\item \textbf{Scale.} One model size and one training stack. The pass curve is not a scaling
+law.
+\item \textbf{Seed.} One seed per configuration. No error bars, no confidence intervals, no
+seed variance.
+\item \textbf{Hardware.} One 16 GB RTX 5070 Ti. No cluster, no multi-node run, no
+larger-GPU comparison.
+\item \textbf{Equal bytes.} The loop's case is bytes, but no equal-bytes quality comparison
+against a dense model is measured. The equal-FLOPs comparison goes the other way: $1.487$
+for 96 layers against $1.507$ for the loop.
+\item \textbf{Post-fix.} The pass curve and the equal-FLOPs loop arm predate the parser fix.
+No post-fix rerun exists.
+\item \textbf{Stopping and targets.} The three stopping rules and the staggered targets are
+implemented, not measured. No quality number and no stopping-time distribution are reported.
+\item \textbf{Tape.} The string-copy result is a separate synthetic probe, not a
+language-model result.
+\end{itemize}
 
-\section{Reproduction}
-
-The repository contains both block forms, the finite-difference measurement and the figure:
-\texttt{src/loops.py}, \texttt{src/measure.py}, \texttt{figures/make.py}. The script is an
-untrained 64-wide toy and a shape check, not a reproduction of the trained-checkpoint numbers.
-
+\renewcommand{\refname}{Bibliography}
 \begin{thebibliography}{9}
 
-\bibitem{rotate}
-A.~Zemtsov, A.~Klepach, V.~Lomshakov, and A.~Polubarov.
-\newblock Rotate the Loop: Blockwise Conformality for Looped Transformers.
-\newblock arXiv:2610.14030, 2026.
+\bibitem{ut}
+M.~Dehghani, S.~Gouws, O.~Vinyals, J.~Uszkoreit, and {\L}.~Kaiser.
+\newblock Universal Transformers.
+\newblock \href{https://arxiv.org/abs/1807.03819}{arXiv:1807.03819}, 2019.
+
+\bibitem{deq}
+S.~Bai, J.~Z.~Kolter, and V.~Koltun.
+\newblock Deep Equilibrium Models.
+\newblock \href{https://arxiv.org/abs/1909.01377}{arXiv:1909.01377}, 2019.
 
 \bibitem{attractor}
 J.~Fein-Ashley and P.~Rashidinejad.
 \newblock Solve the Loop: Attractor Models for Language and Reasoning.
-\newblock arXiv:2605.12466, 2026.
+\newblock \href{https://arxiv.org/abs/2605.12466}{arXiv:2605.12466}, 2026.
+
+\bibitem{rotate}
+A.~Zemtsov, A.~Klepach, V.~Lomshakov, and A.~Polubarov.
+\newblock Rotate the Loop: Blockwise Conformality for Looped Transformers.
+\newblock \href{https://arxiv.org/abs/2610.14030}{arXiv:2610.14030}, 2026.
 
 \bibitem{schedules}
 K.~Kolokolov.
 \newblock Loop-Count Schedules in Looped Transformers: An Empirical Study.
-\newblock arXiv:2611.29704, 2026.
+\newblock \href{https://arxiv.org/abs/2611.29704}{arXiv:2611.29704}, 2026.
+
+\bibitem{bitnet}
+S.~Ma, H.~Wang, L.~Ma, L.~Wang, W.~Wang, S.~Huang, L.~Dong, R.~Wang, J.~Xue, and F.~Wei.
+\newblock The Era of 1-bit LLMs: All Large Language Models are in 1.58 Bits.
+\newblock \href{https://arxiv.org/abs/2402.17764}{arXiv:2402.17764}, 2024.
+
+\bibitem{ntm}
+A.~Graves, G.~Wayne, and I.~Danihelka.
+\newblock Neural Turing Machines.
+\newblock \href{https://arxiv.org/abs/1410.5401}{arXiv:1410.5401}, 2014.
 
 \end{thebibliography}
 

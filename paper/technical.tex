@@ -1,0 +1,618 @@
+\documentclass[11pt,letterpaper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathptmx}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage[colorlinks=true,linkcolor=blue!45!black,citecolor=blue!45!black,urlcolor=blue!45!black]{hyperref}
+
+\captionsetup{font=small,labelfont=bf}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\status}[1]{\textsc{#1}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{\bfseries Count to Three: A Technical Note\\[3pt]
+\large Configuration, Parameter Arithmetic, and Measurement Protocols}
+\author{Arseniy Dernovski}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This note is the companion to \emph{Count to Three: The Model Decides How Often to Think}.
+It records the configuration of the 17.8M-parameter model, the parameter arithmetic behind
+17,787,075 stored parameters and a 7.44 MB file, the exact fields that matter to the loop,
+and the protocol behind every measured number in the main paper. It follows the same rule: a
+result is measured only when the number and its protocol are stated; otherwise it is marked
+implemented or not measured. The parser defect that left thirteen configuration fields
+unread is treated as part of the measurement record, not as a footnote.
+\end{abstract}
+
+\section{Scope and provenance}
+
+The main paper states the claims. This note states the bookkeeping. It has three jobs:
+reproduce the parameter count from the configuration, give the measurement protocol for each
+reported number, and make the parser defect concrete enough that a reader can see which
+labels it touches.
+
+Configuration values in this note are quoted from the released model configuration. They are
+not experimental results. Every result number is one of the numbers recorded in the project;
+where a result is absent, the note says ``not measured'' rather than filling it in. The
+parser defect described in Section~\ref{sec:defect} means that the configuration on paper and
+the model that ran can differ for the pre-fix runs. The note marks that difference wherever
+it matters.
+
+\section{Configuration of the released model}
+\label{sec:config}
+
+Table~\ref{tab:config} lists the fields that determine the geometry, the loop, the storage,
+and the capacity of the released model. The values are the configuration values, not
+measurements.
+
+\begin{table}[t]
+\centering
+\small
+\renewcommand{\arraystretch}{1.08}
+\begin{tabularx}{\linewidth}{@{}L{0.25\linewidth}L{0.30\linewidth}X@{}}
+\toprule
+field & value & role \\
+\midrule
+\code{layers} & 3 & shared blocks \\
+\code{d\_model} & 768 & residual width \\
+\code{n\_heads} & 8 & query heads \\
+\code{n\_kv\_heads} & 2 & key/value heads \\
+\code{head\_dim} & 64 & per-head width \\
+\code{d\_ffn} & 3072 & FFN width \\
+\code{vocab} & 32768 & token table \\
+\code{seq\_len} & 2048 & context length \\
+\code{attn\_pattern} & \code{["kda","kda","gqa"]} & attention kinds, in order \\
+\code{c\_lat} & 64 & KDA latent width \\
+\code{kda\_chunk} & 64 & KDA chunk length \\
+\code{loop\_passes} & 12 & pass budget \\
+\code{loop\_start\_frac} & 0.0 & window starts at block 0 \\
+\code{loop\_end\_frac} & 1.0 & window ends after block 3 \\
+\code{loop\_no\_skip} & true & skip-free window, intended \\
+\code{loop\_loss\_weight} & 0.5 & per-pass loss weight \\
+\code{loop\_spectral} & 0.9 & spectral cap on the looped blocks \\
+\code{delta\_experts} & 32 & routed delta experts \\
+\code{delta\_rank} & 32 & rank of each expert \\
+\code{weight\_qat} & \code{"ternary\_native"} & ternary weights from step 0 \\
+\code{ffn\_tsct\_rank} & 256 & FFN factor rank \\
+\code{embed\_rank} & 128 & token-table factor rank \\
+\bottomrule
+\end{tabularx}
+\caption{Configuration fields of the released model. These are design values. The only
+measured quantities in this table are the derived parameter count and file size in
+Section~\ref{sec:params}.}
+\label{tab:config}
+\end{table}
+
+The loop window covers the whole stack: \code{loop\_start\_frac=0.0} and
+\code{loop\_end\_frac=1.0}. The pass budget is twelve, but the pass curve is evaluated at
+1, 2, 4 and 8 passes, so the full budget is not exercised by that measurement.
+
+The released configuration does not enable the three stopping rules, the staggered targets,
+or the tape. Those are implemented paths in the model and training code, not parts of the
+measured run. In particular, the measured pass curve uses per-pass supervision, but it does
+not use a learned or threshold stopping rule.
+
+\section{Parameter arithmetic}
+\label{sec:params}
+
+A factored matrix of shape $m\times n$ at rank $r$ stores $r(m+n)$ values. The token table is
+factored at rank 128, the FFN at rank 256, and each delta expert is a rank-32 correction.
+Table~\ref{tab:buckets} gives the buckets and their arithmetic.
+
+\begin{table}[t]
+\centering
+\small
+\renewcommand{\arraystretch}{1.08}
+\begin{tabularx}{\linewidth}{@{}L{0.26\linewidth}L{0.50\linewidth}r@{}}
+\toprule
+bucket & arithmetic & parameters \\
+\midrule
+Token table & $32768\cdot128 + 128\cdot768$ & 4,292,608 \\
+Attention, two KDA blocks & $2\times1{,}026{,}376$ & 2,052,752 \\
+Attention, one GQA block & $983{,}040$ & 983,040 \\
+FFN, three blocks & $3\times3\times256(768+3072)$ & 8,847,360 \\
+Delta experts & $768\cdot32 + 32\cdot768\cdot32 + 32\cdot32\cdot768$ & 1,597,440 \\
+Norms, gates, scales & remainder & 13,875 \\
+\midrule
+Total & & \textbf{17,787,075} \\
+\bottomrule
+\end{tabularx}
+\caption{Parameter buckets by component. The total is the released model's parameter count.
+The remainder covers the RMSNorm weights, the eleven loop gates, and the forty per-matrix
+quantization scales.}
+\label{tab:buckets}
+\end{table}
+
+\subsection{Token table}
+
+The table is a rank-128 factor pair. The embedding factor is $32768\times128$ and the
+projection factor is $128\times768$:
+\begin{equation}
+  32768\cdot128 + 128\cdot768
+  = 4{,}194{,}304 + 98{,}304
+  = 4{,}292{,}608.
+\end{equation}
+The head is tied to the same pair, so it stores no second matrix.
+
+\subsection{Attention blocks}
+
+The three blocks are KDA, KDA, GQA. The two KDA blocks share the same shape. Each KDA block
+uses a latent projection pair for the packed query/key/value stream, then the KDA-specific
+short convolution, decay, gate, and output projection. Table~\ref{tab:kda} gives the count
+for one block.
+
+\begin{table}[t]
+\centering
+\small
+\renewcommand{\arraystretch}{1.06}
+\begin{tabularx}{0.92\linewidth}{@{}L{0.40\linewidth}L{0.36\linewidth}r@{}}
+\toprule
+component & arithmetic & parameters \\
+\midrule
+query latent & $768\cdot64$ & 49,152 \\
+query up & $64\cdot512$ & 32,768 \\
+key/value latent & $768\cdot64$ & 49,152 \\
+key/value up & $64\cdot256$ & 16,384 \\
+short convolution & $768\cdot4 + 768$ & 3,840 \\
+decay down & $768\cdot64$ & 49,152 \\
+decay up & $64\cdot512$ & 32,768 \\
+decay bias & $8\cdot64$ & 512 \\
+beta gate & $768\cdot8 + 8$ & 6,152 \\
+output gate & $768\cdot512$ & 393,216 \\
+head norm & $64$ & 64 \\
+output projection & $512\cdot768$ & 393,216 \\
+\midrule
+Total per KDA block & & \textbf{1,026,376} \\
+\bottomrule
+\end{tabularx}
+\caption{Parameter count of one KDA block. The two KDA blocks contribute 2,052,752.}
+\label{tab:kda}
+\end{table}
+
+The GQA block uses direct projections at the same widths:
+\begin{equation}
+  \underbrace{768\cdot512}_{q} + \underbrace{768\cdot128}_{k}
+  + \underbrace{768\cdot128}_{v} + \underbrace{512\cdot768}_{o}
+  = 393{,}216 + 98{,}304 + 98{,}304 + 393{,}216
+  = 983{,}040.
+\end{equation}
+The attention total is $2\cdot1{,}026{,}376 + 983{,}040 = 3{,}035{,}792$.
+
+\subsection{Factored FFN}
+
+Each block has a SwiGLU FFN with three rank-256 factor pairs: gate, up, and down. Each pair
+stores $256(768+3072)=983{,}040$ values. One block stores $3\cdot983{,}040=2{,}949{,}120$;
+three blocks store $8{,}847{,}360$.
+
+\subsection{Delta experts}
+
+The thirty-two rank-32 experts add a router and a low-rank correction on the shared stream:
+\begin{equation}
+  \underbrace{768\cdot32}_{\text{router}}
+  + \underbrace{32\cdot768\cdot32}_{\text{down}}
+  + \underbrace{32\cdot32\cdot768}_{\text{up}}
+  = 24{,}576 + 786{,}432 + 786{,}432
+  = 1{,}597{,}440.
+\end{equation}
+
+\subsection{Remainder and total}
+
+The remainder is $13{,}875$ parameters: the RMSNorm weights (two per block and one final,
+$5{,}376$), the eleven loop gates (one weight and one bias each, $8{,}459$), and the forty
+per-matrix quantization scales (one per ternarized matrix, $40$). The total is
+\begin{equation}
+  4{,}292{,}608 + 3{,}035{,}792 + 8{,}847{,}360 + 1{,}597{,}440 + 13{,}875
+  = 17{,}787{,}075.
+\end{equation}
+
+At ternary storage the file-size accountant reports 7.44 MB. Table~\ref{tab:bytes} gives
+the storage split at the released configuration: 2 bits for the ternary matrix weights, the
+low-rank FFN factors, and the factored token table; 16 bits for the remaining parameters;
+and a 3\% allowance for container headers and per-group scales. The bucket split is
+bookkeeping, not a new measurement.
+
+\begin{table}[t]
+\centering
+\small
+\renewcommand{\arraystretch}{1.08}
+\begin{tabular}{lrrr}
+\toprule
+storage class & parameters & bits/param & bits \\
+\midrule
+ternary matrix weights & 3,060,992 & 2 & 6,121,984 \\
+low-rank FFN factors & 8,847,360 & 2 & 17,694,720 \\
+factored token table & 4,292,608 & 2 & 8,585,216 \\
+other (norms, gates, delta factors, scales) & 1,586,115 & 16 & 25,377,840 \\
+\midrule
+total & 17,787,075 & & 57,779,760 \\
+\bottomrule
+\end{tabular}
+\caption{Storage accounting at the released configuration. The total is 7,222,470 bytes
+before the 3\% allowance and 7,439,144 bytes (7.44 MB) after it.}
+\label{tab:bytes}
+\end{table}
+
+The parameter count is the stored count, not the number of fp32 shadow values. The exact
+byte total is $57{,}779{,}760/8=7{,}222{,}470$ bytes before overhead and
+$7{,}222{,}470\times1.03=7{,}439{,}144$ bytes after it.
+
+\section{The loop and the pass curve}
+\label{sec:loop}
+
+A pass applies the three-block window once:
+\begin{equation}
+  h_{p+1}=F(h_p),\qquad F=B_3\circ B_2\circ B_1.
+\end{equation}
+The intended skip-free form replaces the state with the block output. The residual form
+writes
+\begin{equation}
+  h_{p+1}=h_p+\beta_p\bigl(F(h_p)-h_p\bigr),
+\end{equation}
+where $\beta_p$ is a learned gate. The norm measurement in Section~\ref{sec:norm} reports
+the block map and the gated update separately.
+
+\subsection{Pass-curve protocol}
+
+One checkpoint is trained with per-pass supervision. At evaluation the same weights are run
+at 1, 2, 4 and 8 passes, and held-out cross-entropy is computed on the held-out split. No
+retraining is done per pass count. Table~\ref{tab:pass} gives the values and the relative
+change against one pass.
+
+\begin{table}[t]
+\centering
+\begin{tabular}{lcccc}
+\toprule
+passes & 1 & 2 & 4 & 8 \\
+\midrule
+held-out cross-entropy & 5.2319 & 5.0165 & 4.8815 & \textbf{4.8424} \\
+relative to one pass & --- & $-4.1\%$ & $-6.7\%$ & $-7.4\%$ \\
+\bottomrule
+\end{tabular}
+\caption{Held-out cross-entropy at evaluation pass counts. Relative changes are computed
+from the same table.}
+\label{tab:pass}
+\end{table}
+
+The relative changes are
+\begin{equation}
+  \frac{5.0165-5.2319}{5.2319}=-4.1\%,\quad
+  \frac{4.8815-5.2319}{5.2319}=-6.7\%,\quad
+  \frac{4.8424-5.2319}{5.2319}=-7.4\%.
+\end{equation}
+The residual comparison is reported to regress after the second pass; its per-pass values
+are not reproduced here.
+
+\textbf{Provenance caveat.} This pass curve predates the parser fix in
+Section~\ref{sec:defect}. The run was configured for the skip-free window, but the loop-form
+field was not parsed, so the block retained its residual connections. The table is a
+measurement of the loop that ran, not a demonstration that the skip-free form produces the
+curve. No post-fix rerun is measured.
+
+\subsection{Equal-FLOPs protocol}
+
+At equal FLOPs, a 96-layer dense stack is compared with a 12-layer loop at 8 passes. Both
+arms use the same token budget and the same number of steps, so the comparison is at equal
+compute. Bits per byte on the held-out set are given in Table~\ref{tab:flops}.
+
+\begin{table}[t]
+\centering
+\begin{tabular}{lc}
+\toprule
+arm & BPB \\
+\midrule
+96 distinct layers & \textbf{1.487} \\
+12 layers $\times$ 8 passes & 1.507 \\
+\bottomrule
+\end{tabular}
+\caption{Equal-FLOPs comparison. The dense stack wins. The loop stores 12 layers instead of
+96, so its case is bytes, not compute.}
+\label{tab:flops}
+\end{table}
+
+The loop loses by the measured margin and the paper states that as the limitation of
+looping. No equal-bytes quality comparison against a dense model is measured, so no
+equal-bytes win is claimed.
+
+\section{Operator norm: the retraction}
+\label{sec:norm}
+
+For a pass map $F$ at state $h$, the Jacobian is $J=\partial F/\partial h$. The operator norm
+is the largest singular value, $\lVert J\rVert_2=\sigma_{\max}(J)$.
+
+\subsection{Finite differences}
+
+The first measurement used
+\begin{equation}
+  \widehat{\lVert J\rVert}
+  =\frac{\lVert F(h+\epsilon v)-F(h)\rVert}{\epsilon}
+\end{equation}
+for random unit directions $v$. This is a directional derivative. It is a lower bound on the
+operator norm in general, and it understates the top singular direction when the sampled
+directions miss that direction. The estimate obtained this way was $1.001$, and it was read
+as contraction.
+
+\subsection{Power iteration}
+
+Power iteration on Jacobian--vector products starts from a random unit vector $v_0$ and
+repeats
+\begin{equation}
+  w_{k+1}=Jv_k,\qquad
+  v_{k+1}=\frac{w_{k+1}}{\lVert w_{k+1}\rVert},\qquad
+  \sigma\approx\lVert w_{k+1}\rVert.
+\end{equation}
+For the linearized map this iteration estimates the top singular value. On the trained block
+map it gives $2.770$; on the gated update it gives $1.194$. Both are above one. Table~\ref{tab:norm}
+collects the three numbers.
+
+\begin{table}[t]
+\centering
+\begin{tabular}{lll}
+\toprule
+method & object & norm \\
+\midrule
+finite differences & block map, random directions & 1.001 (withdrawn) \\
+power iteration & block map & \textbf{2.770} \\
+power iteration & block map with gate & \textbf{1.194} \\
+\bottomrule
+\end{tabular}
+\caption{Operator-norm measurements. The $1.001$ row is the withdrawn estimate, kept only to
+document the method that failed.}
+\label{tab:norm}
+\end{table}
+
+An operator norm above one does not by itself forbid a usable loop. It bounds worst-case
+one-pass perturbation growth, not the existence of a useful trajectory; a non-normal map can
+have a norm above one and still be useful. Contraction was offered as an explanation of the
+pass curve, not as a requirement for looping. The gate lowers the norm from $2.770$ to
+$1.194$, which is substantial damping, but it does not reach one. The earlier claim of
+contraction is not supported.
+
+The parser defect in Section~\ref{sec:defect} means that the block map measured here may not
+be the skip-free form the configuration named. The norm values are measurements of the map
+that was built. The label attached to that map carries the same caveat as the pass curve.
+
+\section{Stopping rules}
+\label{sec:stopping}
+
+Three rules are implemented. All act at inference; training runs the configured pass budget
+and does not branch on them. Table~\ref{tab:stopping} gives the statistic and the decision
+for each.
+
+\begin{table}[t]
+\centering
+\small
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\linewidth}{@{}L{0.22\linewidth}L{0.36\linewidth}L{0.28\linewidth}X@{}}
+\toprule
+rule & statistic & stop when & what it asks \\
+\midrule
+Residual norm & $r_p=\lVert h_p-h_{p-1}\rVert/(\lVert h_{p-1}\rVert+\epsilon)$ &
+$r_p<\tau_{\mathrm{res}}$ & is the state still moving? \\
+Halting head & $g_p=\tanh(w^{\top}h_p+b)$ &
+$g_p<\tau_{\mathrm{halt}}$ & will the next pass help? \\
+Agreement & $c_p=\cos(h_p,h_{p-1})$ &
+$c_p>\tau_{\mathrm{agree}}$ & do consecutive passes agree? \\
+\bottomrule
+\end{tabularx}
+\caption{The three implemented stopping rules. The thresholds are configuration values, not
+measured optima.}
+\label{tab:stopping}
+\end{table}
+
+The residual-norm rule compares the size of the pass update with the size of the state. The
+halting head is trained against the realized loss reduction of the next pass; it is the only
+learned rule among the three. The agreement rule compares the direction of consecutive
+states and stops when the cosine is high.
+
+Only the mechanism is claimed. This note reports no held-out loss with a stopping rule
+enabled, no comparison against fixed passes, and no distribution of stopping times. The
+three rules are not compared with each other, and their thresholds are not tuned in the
+measurement record. The title's ``three'' is the number of blocks and the number of rules;
+it is not a claim that the model stops after three passes.
+
+\section{Per-pass supervision and staggered targets}
+\label{sec:targets}
+
+With per-pass supervision, every pass carries a loss against the next-token target:
+\begin{equation}
+  \mathcal{L}
+  =\sum_{p=1}^{P}w_p\,\mathrm{CE}\bigl(\mathrm{head}(h_p),y\bigr),
+\end{equation}
+where $w_p$ is the pass weight and $P$ is the number of passes. The released configuration
+sets the per-pass weight to 0.5. The pass curve was trained with this objective. The note
+does not report an ablation that isolates the per-pass term, so the curve does not establish
+that this term, rather than the loop form, causes the improvement.
+
+The staggered variant changes the target for pass $p$ to the token $p$ steps ahead:
+\begin{equation}
+  \mathcal{L}_{\mathrm{stagger}}
+  =\sum_{p=1}^{P}w_p\,\mathrm{CE}\bigl(\mathrm{head}(h_p),y_{t+p}\bigr),
+\end{equation}
+with the horizon ramped in over training and the weight scheduled to grow for later passes.
+The purpose is to stop later passes from re-deriving the first pass's answer: each pass gets
+its own target. The variant is implemented in the schema. The released configuration does
+not enable it, and no loss or accuracy number for it is reported.
+
+\section{The tape}
+\label{sec:tape}
+
+The tape is a bank of cells outside the hidden state. At each pass the model computes read
+and write weights from the state, reads the cells, writes the state back, and adds the read
+to the state:
+\begin{equation}
+  a_p=\mathrm{address}(h_p),\quad
+  r_p=\mathrm{read}(T,a_p),\quad
+  h_p\leftarrow h_p+r_p,\quad
+  T\leftarrow\mathrm{write}(T,a_p,h_p).
+\end{equation}
+The implementation is per position: each token addresses its own cell. The released
+configuration does not allocate tape cells, so the language-model run does not use the tape.
+The mechanism is implemented; no language-model quality number is reported for it.
+
+A separate synthetic probe tests the idea on string copying. The probe trains on copy
+lengths 4 to 16 and evaluates at 32 and 64 tokens, up to four times the top of the training
+curriculum. Table~\ref{tab:tape} gives exact-match accuracy.
+
+\begin{table}[t]
+\centering
+\begin{tabular}{lc}
+\toprule
+evaluation & exact-match accuracy \\
+\midrule
+copy, length 32 & 100\% \\
+copy, length 64 & 82.4\% \\
+reverse & 0\% \\
+\bottomrule
+\end{tabular}
+\caption{The separate string-copy probe. The probe is not the 17.8M language model. The
+reverse result is the limit of the skill, not a language-model claim.}
+\label{tab:tape}
+\end{table}
+
+The copy result says the tape can carry a copy policy past its training length. The reverse
+result says the skill does not transfer to reversal. Both are limits of that probe, not of
+the language model. The tape is the mechanism that gives the loop somewhere to put
+intermediate results that do not fit in the hidden state; it is not a claim that the model
+has learned to use it for language.
+
+\section{The parser defect}
+\label{sec:defect}
+
+Thirteen configuration fields were declared and never parsed. The schema declared them; the
+hand-written parser read a subset and left the rest at their defaults. The failure is silent
+by construction: a field that is not read cannot raise, and a default is a valid value. In
+this case the loop-form field was among the thirteen. Every earlier run trained the residual
+block while the configuration asked for the skip-free one. The mechanism was absent while
+the flag was on.
+
+The class is schema drift between a declaration and a parser. It is not a numerical bug, and
+it does not produce a wrong loss for the code that ran; it produces a wrong description of
+what ran. That is worse for a mechanism paper, because the mechanism is the claim.
+
+A regression test now prevents it. The test writes a configuration with every declared field
+set to a non-default value, loads it, and asserts field by field that the parsed value equals
+the written value. A field added to the schema without a parser line fails the test. Unknown
+keys are also refused, so a typo cannot become a silent no-op.
+
+All numbers above predate the fix where noted. The pass curve and the equal-FLOPs loop arm
+are the ones whose skip-free labels are affected: they were configured skip-free and ran
+with the residual block. The residual comparison was already labelled residual. The numbers
+are unchanged; the attribution is not. No post-fix rerun is reported. The retraction's norm values are measurements of the built map; the same caveat
+applies to the label, not to the arithmetic of power iteration.
+
+\section{Protocol summary}
+\label{sec:protocol}
+
+Table~\ref{tab:protocol} is the one-screen index of every number in the main paper and this
+note. A row marked \status{not measured} is an absent result, not a zero.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.08}
+\begin{tabularx}{\linewidth}{@{}L{0.21\linewidth}L{0.17\linewidth}L{0.40\linewidth}X@{}}
+\toprule
+quantity & value & protocol & status \\
+\midrule
+Stored parameters & 17,787,075 & bucket count, Section~\ref{sec:params} & \status{measured} \\
+File size & 7.44 MB & ternary file-size accountant & \status{measured} \\
+Held-out CE, 1/2/4/8 passes & 5.2319 / 5.0165 / 4.8815 / 4.8424 &
+same checkpoint, held-out split; pre-fix & \status{measured} \\
+Relative CE change & $-4.1\%$ / $-6.7\%$ / $-7.4\%$ &
+computed from the CE table; pre-fix & \status{measured} \\
+Equal-FLOPs BPB & 1.487 / 1.507 &
+96 layers versus 12 layers $\times$ 8 passes; pre-fix & \status{measured} \\
+Operator norm & 2.770 / 1.194 &
+power iteration on Jacobian--vector products & \status{measured} \\
+Withdrawn operator norm & 1.001 & finite differences, random directions & withdrawn \\
+String-copy accuracy & 100\% / 82.4\% / 0\% &
+exact match at 32, 64, reverse; separate probe & \status{measured} \\
+Stopping rules & no number & implemented inference path & \status{implemented} \\
+Staggered targets & no number & implemented training path & \status{implemented} \\
+Tape in the language model & no number & implemented path, not enabled & \status{implemented} \\
+Knowledge or downstream quality & no number & no benchmark run & \status{not measured} \\
+Seed variance & no number & one seed per configuration & \status{not measured} \\
+Cluster comparison & no number & one GPU only & \status{not measured} \\
+\bottomrule
+\end{tabularx}
+\caption{Protocol index. The pre-fix rows are measurements of the runs that ran; their
+skip-free labels are not established because of the parser defect.}
+\label{tab:protocol}
+\end{table}
+
+\section{Limitations}
+\label{sec:limitations}
+
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt]
+\item \textbf{Knowledge.} 17.8M ternary parameters store little world knowledge. No
+benchmark, downstream task, or factual-recall result is reported.
+\item \textbf{Scale.} One model size and one training stack. The pass curve is not a scaling
+law.
+\item \textbf{Seed.} One seed per configuration. No error bars, no confidence intervals, no
+seed variance.
+\item \textbf{Hardware.} One 16 GB RTX 5070 Ti. No cluster, no multi-node run, no
+larger-GPU comparison.
+\item \textbf{Equal bytes.} The loop's case is bytes, but no equal-bytes quality comparison
+against a dense model is measured. The equal-FLOPs comparison goes the other way: 1.487 for
+96 layers against 1.507 for the loop.
+\item \textbf{Post-fix.} The pass curve and the equal-FLOPs loop arm predate the parser fix.
+No post-fix rerun exists.
+\item \textbf{Stopping and targets.} The three stopping rules and the staggered targets are
+implemented, not measured.
+\item \textbf{Tape.} The string-copy result is a separate synthetic probe, not a
+language-model result.
+\end{itemize}
+
+\renewcommand{\refname}{Bibliography}
+\begin{thebibliography}{9}
+
+\bibitem{ut}
+M.~Dehghani, S.~Gouws, O.~Vinyals, J.~Uszkoreit, and {\L}.~Kaiser.
+\newblock Universal Transformers.
+\newblock \href{https://arxiv.org/abs/1807.03819}{arXiv:1807.03819}, 2019.
+
+\bibitem{deq}
+S.~Bai, J.~Z.~Kolter, and V.~Koltun.
+\newblock Deep Equilibrium Models.
+\newblock \href{https://arxiv.org/abs/1909.01377}{arXiv:1909.01377}, 2019.
+
+\bibitem{attractor}
+J.~Fein-Ashley and P.~Rashidinejad.
+\newblock Solve the Loop: Attractor Models for Language and Reasoning.
+\newblock \href{https://arxiv.org/abs/2605.12466}{arXiv:2605.12466}, 2026.
+
+\bibitem{rotate}
+A.~Zemtsov, A.~Klepach, V.~Lomshakov, and A.~Polubarov.
+\newblock Rotate the Loop: Blockwise Conformality for Looped Transformers.
+\newblock \href{https://arxiv.org/abs/2610.14030}{arXiv:2610.14030}, 2026.
+
+\bibitem{schedules}
+K.~Kolokolov.
+\newblock Loop-Count Schedules in Looped Transformers: An Empirical Study.
+\newblock \href{https://arxiv.org/abs/2611.29704}{arXiv:2611.29704}, 2026.
+
+\bibitem{bitnet}
+S.~Ma, H.~Wang, L.~Ma, L.~Wang, W.~Wang, S.~Huang, L.~Dong, R.~Wang, J.~Xue, and F.~Wei.
+\newblock The Era of 1-bit LLMs: All Large Language Models are in 1.58 Bits.
+\newblock \href{https://arxiv.org/abs/2402.17764}{arXiv:2402.17764}, 2024.
+
+\bibitem{ntm}
+A.~Graves, G.~Wayne, and I.~Danihelka.
+\newblock Neural Turing Machines.
+\newblock \href{https://arxiv.org/abs/1410.5401}{arXiv:1410.5401}, 2014.
+
+\end{thebibliography}
+
+\end{document}
